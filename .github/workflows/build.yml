@@ -1,0 +1,41 @@
+name: build-lethal
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Setup Android NDK r29
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r29
+          add-to-path: true
+
+      - name: Clone third-party sources
+        run: |
+          git clone --depth 1 https://github.com/ocornut/imgui.git imgui
+          git clone --depth 1 https://github.com/MJx0/KittyMemory.git KittyMemory
+          git clone --depth 1 https://github.com/MJx0/KittyMemoryEx.git KittyMemoryEx
+
+      - name: Build lethal .so (arm64, no Dobby)
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)"
+
+      - name: Upload .so
+        uses: actions/upload-artifact@v4
+        with:
+          name: liblethal-arm64
+          path: build/liblethal.so
