@@ -159,7 +159,8 @@ bool InlineHook(uintptr_t target, uintptr_t replacement, void** original_out) {
         Relocate(sp[i], target + i * 4, tramp + i * 4, &rel, dataPtr);
         tp[i] = rel;
     }
-    tp[4] = 0x14000000 | (((uint32_t)((target + 16 - (tramp + 16)) >> 2)) & 0x03FFFFFF); // B back
+    // Absolute indirect jump back to target+16 (mmap may be >128MB away).
+    EmitAbsJump(tp + 4, tramp + 16, target + 16);
     __builtin___clear_cache((char*)tramp, (char*)(tramp + 0x1000));
 
     // Overwrite target: absolute indirect jump to replacement (handles >128MB).
