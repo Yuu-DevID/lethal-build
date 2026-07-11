@@ -37,6 +37,12 @@ set(KMX_SRC
     ${KMX_DIR}/MemoryPatch.cpp
 )
 
+# ---- AndroidUnityResolve (mihkel2) — runtime IL2CPP resolver ----
+set(AUR_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../AndroidUnityResolve)
+set(AUR_SRC
+    ${AUR_DIR}/Il2CppResolver.cpp
+)
+
 add_library(lethal SHARED
     ${SRC_DIR}/main.cpp
     ${SRC_DIR}/il2cpp.cpp
@@ -46,6 +52,7 @@ add_library(lethal SHARED
     ${SRC_DIR}/inline_hook.cpp
     ${IMGUI_SRC}
     ${KMX_SRC}
+    ${AUR_SRC}
 )
 
 target_include_directories(lethal PRIVATE
@@ -53,6 +60,8 @@ target_include_directories(lethal PRIVATE
     ${IMGUI_DIR}
     ${IMGUI_DIR}/backends
     ${KMX_DIR}
+    ${AUR_DIR}
+    ${AUR_DIR}/Utils
 )
 
 target_link_libraries(lethal

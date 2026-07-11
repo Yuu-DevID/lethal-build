@@ -197,7 +197,7 @@ void InstallInstanceHooks() {
     auto hookClass = [&](const char* cls, const char* ns, t_ctor* orig, void* hook) {
         Il2CppClass* k = il2cpp::FindClass(cls, ns);
         if (!k) { LOG("class not found: %s", cls); return false; }
-        void* ptr = il2cpp::GetMethodPointer(k, ".ctor", -1);
+        void* ptr = il2cpp::GetMethodPointer(k, ".ctor", 0);
         if (!ptr) { LOG(".ctor ptr null: %s", cls); return false; }
         InlineHook((uintptr_t)ptr, (uintptr_t)hook, (void**)orig);
         return true;
