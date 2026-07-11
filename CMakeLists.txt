@@ -38,7 +38,7 @@ set(KMX_SRC
 )
 
 # ---- AndroidUnityResolve (mihkel2) — runtime IL2CPP resolver ----
-set(AUR_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../AndroidUnityResolve)
+set(AUR_DIR ${CMAKE_CURRENT_SOURCE_DIR}/vendor_AndroidUnityResolve)
 set(AUR_SRC
     ${AUR_DIR}/Il2CppResolver.cpp
 )
