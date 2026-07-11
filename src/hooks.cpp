@@ -82,12 +82,20 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         LOG("ImGui backend initialized %dx%d", g_width, g_height);
     }
 
+    // Lazily install IL2CPP instance hooks once a GL frame is up (libil2cpp
+    // is guaranteed fully initialized by now). InstallInstanceHooks guards each
+    // class individually and logs failures, so calling it once is safe.
+    static bool g_hooksInstalled = false;
+    if (!g_hooksInstalled) {
+        InstallInstanceHooks();
+        g_hooksInstalled = true;
+    }
+
     PollInput();
 
     // Run feature logic each frame.
     FeaturesTick();
     AutoRewardTick();
-
     // --- Render overlay ---
     ImGui_ImplOpenGL3_NewFrame();
     ImGui::NewFrame();
@@ -110,7 +118,10 @@ static void* HookThread(void*) {
     if (!target) { LOG("eglSwapBuffers not found"); return nullptr; }
     InlineHook((uintptr_t)target, (uintptr_t)hook_eglSwapBuffers, (void**)&orig_eglSwapBuffers);
     LOG("eglSwapBuffers hooked");
-    InstallInstanceHooks();
+    // NOTE: instance hooks are installed lazily inside the first rendered frame
+    // (in hook_eglSwapBuffers), because libil2cpp must be fully initialized
+    // before we resolve classes. Calling it here would crash (domain/assemblies
+    // not ready yet -> null image -> SIGSEGV 0x135).
     return nullptr;
 }
 

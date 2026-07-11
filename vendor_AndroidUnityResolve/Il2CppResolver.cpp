@@ -80,10 +80,14 @@ namespace Resolver {
         if (!domain) return nullptr;
         size_t size;
         const Il2CppAssembly** assemblies = il2cpp_domain_get_assemblies(domain, &size);
-        if (!assemblies) return nullptr;
+        if (!assemblies || size == 0) return nullptr;
         for (size_t i = 0; i < size; ++i) {
+            if (!assemblies[i]) continue;                       // defensive: skip null entries
             const Il2CppImage* image = il2cpp_assembly_get_image(assemblies[i]);
-            if (image && strcmp(il2cpp_image_get_name(image), assemblyName) == 0) {
+            if (!image) continue;                               // defensive: skip null image
+            const char* iname = il2cpp_image_get_name(image);
+            if (!iname) continue;
+            if (strcmp(iname, assemblyName) == 0) {
                 return il2cpp_class_from_name(image, namespaze, className);
             }
         }
