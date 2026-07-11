@@ -75,28 +75,57 @@ namespace Resolver {
     }
 
     Il2CppClass* GetClass(const char* assemblyName, const char* namespaze, const char* className) {
-        if (!il2cpp_domain_get || !il2cpp_domain_get_assemblies || !il2cpp_class_from_name) return nullptr;
+        if (!il2cpp_domain_get || !il2cpp_domain_get_assemblies ||
+            !il2cpp_image_get_class_count || !il2cpp_image_get_class ||
+            !il2cpp_class_get_name || !il2cpp_class_get_namespace) return nullptr;
         Il2CppDomain* domain = il2cpp_domain_get();
         if (!domain) return nullptr;
         size_t size;
         const Il2CppAssembly** assemblies = il2cpp_domain_get_assemblies(domain, &size);
         if (!assemblies || size == 0) return nullptr;
         for (size_t i = 0; i < size; ++i) {
-            if (!assemblies[i]) continue;                       // defensive: skip null entries
+            if (!assemblies[i]) continue;
             const Il2CppImage* image = il2cpp_assembly_get_image(assemblies[i]);
-            if (!image) continue;                               // defensive: skip null image
+            if (!image) continue;
             const char* iname = il2cpp_image_get_name(image);
             if (!iname) continue;
-            if (strcmp(iname, assemblyName) == 0) {
-                return il2cpp_class_from_name(image, namespaze, className);
+            if (strcmp(iname, assemblyName) != 0) continue;
+            // Iterate classes directly instead of il2cpp_class_from_name, whose
+            // first-arg type (Il2CppImage* vs Il2CppAssembly*) differs across
+            // Unity versions and crashes (SIGSEGV 0x135) when mismatched.
+            size_t clsCount = il2cpp_image_get_class_count(image);
+            for (size_t c = 0; c < clsCount; ++c) {
+                Il2CppClass* k = (Il2CppClass*)il2cpp_image_get_class(image, c);
+                if (!k) continue;
+                const char* kname = il2cpp_class_get_name(k);
+                if (!kname) continue;
+                if (strcmp(kname, className) != 0) continue;
+                if (namespaze && namespaze[0]) {
+                    const char* kns = il2cpp_class_get_namespace(k);
+                    if (!kns || strcmp(kns, namespaze) != 0) continue;
+                }
+                return k;
             }
         }
         return nullptr;
     }
 
     Il2CppClass* GetClassFromImage(const Il2CppImage* image, const char* namespaze, const char* className) {
-        if (!image || !il2cpp_class_from_name) return nullptr;
-        return il2cpp_class_from_name(image, namespaze, className);
+        if (!image || !il2cpp_image_get_class_count || !il2cpp_image_get_class ||
+            !il2cpp_class_get_name || !il2cpp_class_get_namespace) return nullptr;
+        size_t clsCount = il2cpp_image_get_class_count(image);
+        for (size_t c = 0; c < clsCount; ++c) {
+            Il2CppClass* k = (Il2CppClass*)il2cpp_image_get_class(image, c);
+            if (!k) continue;
+            const char* kname = il2cpp_class_get_name(k);
+            if (!kname || strcmp(kname, className) != 0) continue;
+            if (namespaze && namespaze[0]) {
+                const char* kns = il2cpp_class_get_namespace(k);
+                if (!kns || strcmp(kns, namespaze) != 0) continue;
+            }
+            return k;
+        }
+        return nullptr;
     }
 
     Il2CppClass* GetNestedClass(Il2CppClass* klass, const char* name) {
