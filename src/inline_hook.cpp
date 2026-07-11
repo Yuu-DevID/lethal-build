@@ -6,7 +6,7 @@
 
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, "HK", __VA_ARGS__)
 
-// A trampoline holds: relocated prologue (up to 4 instructions) + jump back.
+// A trampoline holds: relocated prologue instructions + jump back to original+off.
 struct HookEntry {
     uintptr_t target;
     uintptr_t trampoline;
@@ -26,102 +26,145 @@ static bool SetRWX(uintptr_t addr, size_t len) {
     return mprotect((void*)pg, len + (addr - pg), PROT_READ | PROT_WRITE | PROT_EXEC) == 0;
 }
 
-// Generate an ARM64 "B <imm26>" to jump from `from` to `to`.
-static uint32_t MakeB(uintptr_t from, uintptr_t to) {
-    int64_t diff = (int64_t)to - (int64_t)from;
-    int32_t imm26 = (int32_t)(diff >> 2) & 0x03FFFFFF;
-    return 0x14000000 | imm26;
+// Emit an absolute indirect jump (LDR x16,[PC+8]; BR x16; <8-byte target>) at `from`.
+static void EmitAbsJump(uint32_t* code, uintptr_t from, uintptr_t to) {
+    code[0] = 0x58000050;            // LDR x16, [PC, #8]
+    code[1] = 0xD61F0200;            // BR x16
+    *reinterpret_cast<uintptr_t*>(code + 2) = to;
 }
 
-// Relocate an instruction from `src` to `dst` (handles PC-relative ADR/ADRP/BL).
-static bool Relocate(uint32_t inst, uintptr_t src, uintptr_t dst, uint32_t* out) {
-    uint32_t op0 = (inst >> 25) & 0x7;
-    uint32_t op1 = (inst >> 28) & 0xF;
-    uint32_t op2 = (inst >> 24) & 0x1F;
-    uint32_t op3 = (inst >> 27) & 0x1F;
+// Sign-extend `bits`-bit value.
+static int64_t SX(uint64_t v, int bits) {
+    uint64_t m = (uint64_t)1 << (bits - 1);
+    if (v & m) v |= ~((((uint64_t)1 << bits) - 1));
+    return (int64_t)v;
+}
 
-    // B.cond / BL / B / BLX (op0==0b0001x or 0b0101x)
-    if ((inst & 0xFC000000) == 0x14000000 || (inst & 0xFC000000) == 0x94000000 ||
-        (inst & 0xFC000000) == 0x54000000) {
-        int64_t imm;
-        if ((inst & 0xFC000000) == 0x54000000) { // B.cond: imm19 << 2
-            imm = ((int64_t)(inst & 0x00FFFFFF) << 2);
-            if (imm & 0x02000000) imm |= 0xFC000000;
-        } else { // B/BL: imm26 << 2
-            imm = ((int64_t)(inst & 0x03FFFFFF) << 2);
-            if (imm & 0x02000000) imm |= 0xFC00000000;
-        }
+// Relocate one instruction from `src` (its real address) to `dst` (new address).
+// For PC-relative loads we may need to stash a constant; `dataPtr` grows downward
+// from `dataEnd` inside the trampoline. Returns true on success.
+static bool Relocate(uint32_t inst, uintptr_t src, uintptr_t dst,
+                     uint32_t* out, uint8_t*& dataPtr) {
+    uint32_t top = inst & 0xFC000000;
+
+    // ---- Unconditional/link branch: B (0x14), BL (0x94) ----
+    if (top == 0x14000000 || top == 0x94000000) {
+        uint32_t imm26 = inst & 0x03FFFFFF;
+        int64_t off = SX(imm26, 26) << 2;
+        uintptr_t dest = src + off;
+        int64_t newOff = (int64_t)dest - (int64_t)dst;
+        uint32_t n = (uint32_t)(newOff >> 2) & 0x03FFFFFF;
+        *out = (inst & 0xFC000000) | n;
+        return true;
+    }
+
+    // ---- Conditional branch: B.cond (0x54) ----
+    if (top == 0x54000000) {
+        uint32_t imm19 = (inst >> 5) & 0x7FFFF;
+        int64_t off = SX(imm19, 19) << 2;
+        uintptr_t dest = src + off;
+        int64_t newOff = (int64_t)dest - (int64_t)dst;
+        uint32_t n = (uint32_t)(newOff >> 2) & 0x7FFFF;
+        *out = (inst & 0xFF00001F) | (n << 5);
+        return true;
+    }
+
+    // ---- CBZ / CBNZ (0x34 / 0x35): imm19 layout identical to B.cond ----
+    if (top == 0x34000000 || top == 0x35000000) {
+        uint32_t imm19 = (inst >> 5) & 0x7FFFF;
+        int64_t off = SX(imm19, 19) << 2;
+        uintptr_t dest = src + off;
+        int64_t newOff = (int64_t)dest - (int64_t)dst;
+        uint32_t n = (uint32_t)(newOff >> 2) & 0x7FFFF;
+        *out = (inst & 0xFF00001F) | (n << 5);
+        return true;
+    }
+
+    // ---- TBZ / TBNZ (0x36 / 0x37): imm14 = b5(31) | bits[18:5] ----
+    if (top == 0x36000000 || top == 0x37000000) {
+        uint32_t imm14 = ((inst >> 5) & 0x3FFF) | (((inst >> 31) & 1) << 14);
+        int64_t off = SX(imm14, 14) << 2;
+        uintptr_t dest = src + off;
+        int64_t newOff = (int64_t)dest - (int64_t)dst;
+        uint32_t n = (uint32_t)(newOff >> 2) & 0x3FFF;
+        uint32_t b5 = ((newOff >> 2) >> 14) & 1;
+        *out = (inst & 0xFD00001F) | (n << 5) | (b5 << 31);
+        return true;
+    }
+
+    // ---- ADRP (0x90): page = (src & ~0xFFF) + SX(immhi<<14 | immlo<<12, 21) ----
+    if ((inst & 0x9F000000) == 0x90000000) {
+        uint32_t immlo = (inst >> 29) & 0x3;
+        uint32_t immhi = (inst >> 5) & 0x7FFFF;
+        uint64_t imm = ((uint64_t)immhi << 14) | ((uint64_t)immlo << 12);
+        if (immhi & 0x40000) imm |= ~((uint64_t(1) << 21) - 1);
+        uintptr_t page = (src & ~0xFFFULL) + imm;
+        int64_t newOff = (int64_t)page - (int64_t)(dst & ~0xFFFULL);
+        uint32_t nImmhi = (uint32_t)((newOff >> 14) & 0x7FFFF);
+        uint32_t nImmlo = (uint32_t)((newOff >> 12) & 0x3);
+        *out = 0x90000000 | (inst & 0x1F) | (nImmhi << 5) | (nImmlo << 29);
+        return true;
+    }
+
+    // ---- ADR (0x10): dest = src + SX(immhi<<14 | immlo<<12, 21) ----
+    if ((inst & 0x9F000000) == 0x10000000) {
+        uint32_t immlo = (inst >> 29) & 0x3;
+        uint32_t immhi = (inst >> 5) & 0x7FFFF;
+        uint64_t imm = ((uint64_t)immhi << 14) | ((uint64_t)immlo << 12);
+        if (immhi & 0x40000) imm |= ~((uint64_t(1) << 21) - 1);
         uintptr_t dest = src + imm;
         int64_t newOff = (int64_t)dest - (int64_t)dst;
-        uint32_t imm26 = (uint32_t)(newOff >> 2) & 0x03FFFFFF;
-        uint32_t top = inst & 0xFC000000;
-        *out = top | imm26;
+        uint32_t nImmhi = (uint32_t)((newOff >> 14) & 0x7FFFF);
+        uint32_t nImmlo = (uint32_t)((newOff >> 12) & 0x3);
+        *out = 0x10000000 | (inst & 0x1F) | (nImmhi << 5) | (nImmlo << 29);
         return true;
     }
-    // ADRP (op1==0b1000 and op2==0b10000)
-    if (((inst >> 24) & 0x9F) == 0x90) {
-        // adrp xN, #imm; reconstruct relative to dst
-        int64_t imm = (((int64_t)(inst & 0x60000000) >> 29) | (inst & 0x00FFFFE0) >> 3) << 12;
-        if (imm & 0x000000000003F000) imm |= 0xFFFFFFFFFFFC0000;
-        uintptr_t target = (src & ~0xFFFULL) + imm;
-        int64_t newOff = (int64_t)target - (int64_t)(dst & ~0xFFFULL);
-        uint32_t immhi = (uint32_t)((newOff >> 12) & 0x3FFFF) << 5;
-        uint32_t immlo = (uint32_t)((newOff >> 12) & 0x3) << 29;
-        uint32_t rd = inst & 0x1F;
-        *out = 0x90000000 | immhi | immlo | rd;
-        return true;
-    }
-    // ADR (op1==0b1000 and op2==0b00000)
-    if (((inst >> 24) & 0x9F) == 0x10) {
-        int64_t imm = ((int64_t)(inst & 0x60000000) >> 29) | (inst & 0x00FFFFE0) >> 3;
-        if (inst & 0x01000000) imm |= 0xFFFFFFFFFFFFF000;
-        uintptr_t target = src + imm;
-        int64_t newOff = (int64_t)target - (int64_t)dst;
-        uint32_t immhi = (uint32_t)((newOff >> 2) & 0x3FFFF) << 5;
-        uint32_t immlo = (uint32_t)(newOff & 0x3) << 29;
-        uint32_t rd = inst & 0x1F;
-        *out = 0x10000000 | immhi | immlo | rd;
-        return true;
-    }
-    // LDR (literal) : 0b0110 xx0x xxxx
+
+    // ---- LDR (literal) / LDRSW (0x18 / 0x58 / 0x98 / 0x1C..): PC-relative load ----
     if ((inst & 0x3B000000) == 0x18000000) {
-        // PC-relative load; relocate by loading trampoline-embedded const
-        // Simplification: not all variants handled; default copy.
-        *out = inst;
+        uint32_t imm19 = (inst >> 5) & 0x7FFFF;
+        int64_t off = SX(imm19, 19) << 2;
+        uintptr_t constAddr = src + off;
+        int width = ((inst >> 30) & 0x3) == 1 ? 8 : 4; // opc==01 -> 64-bit
+        if (dataPtr - width < (uint8_t*)0) { *out = inst; return true; }
+        dataPtr -= width;
+        memcpy(dataPtr, (void*)constAddr, width);
+        int64_t newOff = (int64_t)dataPtr - (int64_t)dst;
+        uint32_t n = (uint32_t)(newOff >> 2) & 0x7FFFF;
+        *out = (inst & 0xFF00001F) | (n << 5);
         return true;
     }
-    // Default: copy as-is.
+
+    // Default: copy as-is (non-PC-relative instructions are position-independent).
     *out = inst;
     return true;
 }
 
 bool InlineHook(uintptr_t target, uintptr_t replacement, void** original_out) {
     if (!target || !replacement) return false;
-    // Need at least 4 instructions (16 bytes) for the prologue on ARM64.
     if (g_hookCount >= 32) return false;
 
     SetRWX(target, 16);
 
-    // Build trampoline: 4 relocated instructions + B back.
-    uintptr_t tramp = (uintptr_t)mmap(nullptr, 0x1000, PROT_READ|PROT_WRITE|PROT_EXEC,
-                                      MAP_PRIVATE|MAP_ANONYMOUS, -1, 0);
+    // Trampoline: 4 relocated instructions + B back + data area.
+    uintptr_t tramp = (uintptr_t)mmap(nullptr, 0x1000, PROT_READ | PROT_WRITE | PROT_EXEC,
+                                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (tramp == (uintptr_t)MAP_FAILED) { LOG("mmap tramp fail"); return false; }
 
+    uint8_t* dataPtr = (uint8_t*)(tramp + 0x900); // data area grows down from here
     uint32_t* tp = (uint32_t*)tramp;
     uint32_t* sp = (uint32_t*)target;
     for (int i = 0; i < 4; ++i) {
         uint32_t rel;
-        Relocate(sp[i], target + i*4, tramp + i*4, &rel);
+        Relocate(sp[i], target + i * 4, tramp + i * 4, &rel, dataPtr);
         tp[i] = rel;
     }
-    tp[4] = MakeB(tramp + 16, target + 16);
+    tp[4] = 0x14000000 | (((uint32_t)((target + 16 - (tramp + 16)) >> 2)) & 0x03FFFFFF); // B back
     __builtin___clear_cache((char*)tramp, (char*)(tramp + 0x1000));
 
-    // Overwrite target with B to replacement.
-    uint32_t b = MakeB(target, replacement);
-    sp[0] = b;
-    for (int i=1;i<4;i++) sp[i] = 0xD503201F; // NOP (padding for safety)
-    __builtin___clear_cache((char*)target, (char*)(target+16));
+    // Overwrite target: absolute indirect jump to replacement (handles >128MB).
+    EmitAbsJump(sp, target, replacement);
+    __builtin___clear_cache((char*)target, (char*)(target + 16));
 
     if (original_out) *original_out = (void*)tramp;
     g_hooks[g_hookCount++] = { target, tramp, replacement, true };
@@ -130,9 +173,8 @@ bool InlineHook(uintptr_t target, uintptr_t replacement, void** original_out) {
 }
 
 void InlineUnhook(uintptr_t target) {
-    for (int i=0;i<g_hookCount;i++) {
+    for (int i = 0; i < g_hookCount; i++) {
         if (g_hooks[i].target == target && g_hooks[i].active) {
-            // Restore original bytes would require backup; skipped for brevity.
             g_hooks[i].active = false;
         }
     }
