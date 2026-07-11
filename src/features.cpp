@@ -154,40 +154,41 @@ void AutoRewardTick() {
 // Instance capture hooks. We hook the .ctor of each relevant class to grab the
 // live instance pointer (this).
 // ---------------------------------------------------------------------------
-typedef void (*t_ctor)(void*);
+// il2cpp .ctor signature is always (this*, bool createdAtRuntime).
+typedef void (*t_ctor)(void*, bool);
 static t_ctor orig_Health_ctor = nullptr;
-static void hook_Health_ctor(void* self) {
-    orig_Health_ctor(self);
+static void hook_Health_ctor(void* self, bool created) {
+    if (orig_Health_ctor) orig_Health_ctor(self, created);
     if (self) g_inst.localHealth = self;
 }
 static t_ctor orig_Stamina_ctor = nullptr;
-static void hook_Stamina_ctor(void* self) {
-    orig_Stamina_ctor(self);
+static void hook_Stamina_ctor(void* self, bool created) {
+    if (orig_Stamina_ctor) orig_Stamina_ctor(self, created);
     if (self) g_inst.localStamina = self;
 }
 static t_ctor orig_FP_ctor = nullptr;
-static void hook_FP_ctor(void* self) {
-    orig_FP_ctor(self);
+static void hook_FP_ctor(void* self, bool created) {
+    if (orig_FP_ctor) orig_FP_ctor(self, created);
     if (self) g_inst.localController = self;
 }
 static t_ctor orig_Shop_ctor = nullptr;
-static void hook_Shop_ctor(void* self) {
-    orig_Shop_ctor(self);
+static void hook_Shop_ctor(void* self, bool created) {
+    if (orig_Shop_ctor) orig_Shop_ctor(self, created);
     if (self) g_inst.localShop = self;
 }
 static t_ctor orig_Tele_ctor = nullptr;
-static void hook_Tele_ctor(void* self) {
-    orig_Tele_ctor(self);
+static void hook_Tele_ctor(void* self, bool created) {
+    if (orig_Tele_ctor) orig_Tele_ctor(self, created);
     if (self) g_inst.localTele = self;
 }
 static t_ctor orig_Bright_ctor = nullptr;
-static void hook_Bright_ctor(void* self) {
-    orig_Bright_ctor(self);
+static void hook_Bright_ctor(void* self, bool created) {
+    if (orig_Bright_ctor) orig_Bright_ctor(self, created);
     if (self) g_inst.brightness = self;
 }
 static t_ctor orig_Reward_ctor = nullptr;
-static void hook_Reward_ctor(void* self) {
-    orig_Reward_ctor(self);
+static void hook_Reward_ctor(void* self, bool created) {
+    if (orig_Reward_ctor) orig_Reward_ctor(self, created);
     if (self) g_rewardedInstance = self;
 }
 
@@ -197,7 +198,7 @@ void InstallInstanceHooks() {
     auto hookClass = [&](const char* cls, const char* ns, t_ctor* orig, void* hook) {
         Il2CppClass* k = il2cpp::FindClass(cls, ns);
         if (!k) { LOG("class not found: %s", cls); return false; }
-        void* ptr = il2cpp::GetMethodPointer(k, ".ctor", 0);
+        void* ptr = il2cpp::GetMethodPointer(k, ".ctor", -1);
         if (!ptr) { LOG(".ctor ptr null: %s", cls); return false; }
         InlineHook((uintptr_t)ptr, (uintptr_t)hook, (void**)orig);
         return true;
