@@ -36,7 +36,7 @@ static uint32_t* EmitAbsJump(uint32_t* code, uintptr_t to) {
 // Emit an absolute 64-bit load: LDR Xreg,[PC,#8]; <8-byte value>
 // (layout: code[0]=LDR, code[1..2]=pad, code[3..4]=value => value at PC+8)
 static uint32_t* EmitAbsLoad(uint32_t* code, uint32_t reg, uint64_t value) {
-    code[0] = 0x58000000 | (reg << 5);              // LDR Xreg, [PC, #8]
+    code[0] = 0x58000000 | reg;                      // LDR Xreg, [PC, #8]  (Rt = bits[4:0])
     code[1] = 0; code[2] = 0;                        // padding to reach PC+8
     *reinterpret_cast<uint64_t*>(code + 3) = value; // 8-byte value at offset 12 (= PC+8)
     return code + 5;
