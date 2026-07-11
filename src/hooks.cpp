@@ -3,6 +3,7 @@
 #include "menu.hpp"
 #include "features.hpp"
 #include "il2cpp.hpp"
+#include "log_tags.hpp"
 #include <imgui.h>
 #include <backends/imgui_impl_opengl3.h>
 #include "inline_hook.hpp"
@@ -11,8 +12,6 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <unistd.h>
-
-#define LOG(...) __android_log_print(ANDROID_LOG_INFO, "LETHAL_HK", __VA_ARGS__)
 
 extern Config cfg;
 extern Touch g_touch;
@@ -79,15 +78,16 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
         InitMenuStyle();
         ImGui_ImplOpenGL3_Init("#version 300 es");
         g_imguiReady = true;
-        LOG("ImGui backend initialized %dx%d", g_width, g_height);
+        MLOG("ImGui backend initialized %dx%d", g_width, g_height);
     }
 
     // Lazily install IL2CPP instance hooks once a GL frame is up (libil2cpp
-    // is guaranteed fully initialized by now). InstallInstanceHooks guards each
-    // class individually and logs failures, so calling it once is safe.
+    // is guaranteed fully initialized by now).
     static bool g_hooksInstalled = false;
     if (!g_hooksInstalled) {
+        MLOG("eglSwapBuffers: starting lazy IL2CPP init...");
         InstallInstanceHooks();
+        MLOG("eglSwapBuffers: lazy init done");
         g_hooksInstalled = true;
     }
 
@@ -110,18 +110,31 @@ static EGLBoolean hook_eglSwapBuffers(EGLDisplay dpy, EGLSurface surface) {
 }
 
 static void* HookThread(void*) {
+    MDBG("Worker: waiting for libil2cpp...");
+    void* libil2cpp = nullptr;
+    for (int i = 0; i < 200 && !libil2cpp; ++i) {
+        libil2cpp = dlopen("libil2cpp.so", RTLD_NOW);
+        if (!libil2cpp) usleep(50000);
+    }
+    if (libil2cpp) {
+        MDBG("Worker: dlopen libil2cpp...");
+        MLOG("Worker: libil2cpp handle acquired");
+    } else {
+        MDBG("Worker: libil2cpp not found after timeout");
+    }
+
     void* target = dlsym(RTLD_DEFAULT, "eglSwapBuffers");
     for (int i = 0; i < 100 && !target; ++i) {
         usleep(100000); // 100ms
         target = dlsym(RTLD_DEFAULT, "eglSwapBuffers");
     }
-    if (!target) { LOG("eglSwapBuffers not found"); return nullptr; }
+    if (!target) { MLOG("eglSwapBuffers not found"); return nullptr; }
+    MDBG("Worker: hook eglSwapBuffers...");
     InlineHook((uintptr_t)target, (uintptr_t)hook_eglSwapBuffers, (void**)&orig_eglSwapBuffers);
-    LOG("eglSwapBuffers hooked");
+    MLOG("eglSwapBuffers hooked");
     // NOTE: instance hooks are installed lazily inside the first rendered frame
     // (in hook_eglSwapBuffers), because libil2cpp must be fully initialized
-    // before we resolve classes. Calling it here would crash (domain/assemblies
-    // not ready yet -> null image -> SIGSEGV 0x135).
+    // before we resolve classes.
     return nullptr;
 }
 

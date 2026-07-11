@@ -4,6 +4,7 @@
 #include <android/log.h>
 #include <cstring>
 #include "Il2CppResolver.h"   // AndroidUnityResolve (mihkel2)
+#include "log_tags.hpp"
 
 #define L_TAG "LETHAL"
 #define LOG(...) __android_log_print(ANDROID_LOG_INFO, L_TAG, __VA_ARGS__)
@@ -17,7 +18,7 @@ using namespace Resolver;
 
 bool il2cpp::Init() {
     if (!Resolver::Init()) { LOG("Resolver::Init failed (libil2cpp symbols missing?)"); return false; }
-    LOG("IL2CPP resolver ready");
+    MLOG("eglSwapBuffers: IL2CPP ready");
     return true;
 }
 

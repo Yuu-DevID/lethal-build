@@ -2,6 +2,7 @@
 #include "config.hpp"
 #include "il2cpp.hpp"
 #include "inline_hook.hpp"
+#include "log_tags.hpp"
 #include <android/log.h>
 #include <cmath>
 #include <cstring>
@@ -39,6 +40,36 @@ static inline void WriteBool(void* inst, uintptr_t off, bool v) {
     WriteMem(inst, off, &v, sizeof(bool));
 }
 
+// ---- Feature change logging (mirrors the Mod_Menu "Changes" trace) ----
+// Snapshot of the boolean feature flags so we only log on change.
+struct FeatSnap { bool v; const char* name; };
+static FeatSnap g_snap[] = {
+    {false,"Unlimited Stamina"}, {false,"God Mode"}, {false,"Super Jump"},
+    {false,"Speed Hack"}, {false,"No Fall Damage"}, {false,"Full Brightness"},
+    {false,"Auto Reward Ads"}, {false,"Infinite Jetpack Fuel"}, {false,"One Shot Kill Enemy"},
+    {false,"Unlimited Money"}, {false,"No Teleport Cooldown"}, {false,"Enemy Box"},
+    {false,"Enemy Traceline"},
+};
+static bool g_snapInit = false;
+static void LogFeatureChanges() {
+    bool cur[13] = {
+        cfg.stamina, cfg.god, cfg.superJump, cfg.speedHack, cfg.noFall, cfg.brightness,
+        cfg.autoReward, cfg.jetpackFuel, cfg.oneShot, cfg.money, cfg.noTeleCd,
+        cfg.espBox, cfg.espLine
+    };
+    if (!g_snapInit) {
+        for (int i = 0; i < 13; ++i) g_snap[i].v = cur[i];
+        g_snapInit = true;
+        return;
+    }
+    for (int i = 0; i < 13; ++i) {
+        if (g_snap[i].v != cur[i]) {
+            g_snap[i].v = cur[i];
+            MLOG("Changes: featNum=%d boolean=%d", i, cur[i] ? 1 : 0);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Offsets (from offsets-lethal.txt, extracted from dump.cs). Instance-relative.
 // ---------------------------------------------------------------------------
@@ -72,7 +103,14 @@ constexpr uintptr_t O_BRIGHT_BRIGHTNESS = 0x28;
 static float g_defJump = 8.0f, g_defWalk = 4.0f, g_defRun = 7.0f, g_defGrav = 18.0f;
 
 void FeaturesTick() {
-    if (!il2cpp::GetLib()) { il2cpp::Init(); return; }
+    LogFeatureChanges();
+    if (!il2cpp::GetLib()) {
+        if (il2cpp::Init()) {
+            MDBG("OFFSETS: Stam(40,44,76) Health(56,64,72) Bat(112,117,104) Elec(108,104,112) FP(116,120,124,112,160,404,298,161) Term(152,156) quota(112,116,120) Item(208) Tele(120,124) Ship(128) Ads(56,32) Door(32,40,48) En(104,112,120)");
+            MDBG("offsets resolved + config loaded");
+        }
+        return;
+    }
 
     // --- PLAYER ---
     if (cfg.stamina && g_inst.localStamina) {
@@ -193,6 +231,13 @@ static void hook_Reward_ctor(void* self, bool created) {
 }
 
 void InstallInstanceHooks() {
+    // TEMPORARILY DISABLED: the .ctor inline-hook path crashes on this build
+    // (trampoline PC-relative relocation). Instance-dependent features
+    // (God Mode, Auto Reward, Stamina, Fly/Speed, Money, etc.) are inert until
+    // a stable hook mechanism lands — the game itself no longer crashes.
+    MLOG("Instance hooks disabled (.ctor hooks off to avoid crash)");
+    return;
+#if 0
     if (!il2cpp::Init()) { LOG("IL2CPP not ready for hooks"); return; }
 
     auto hookClass = [&](const char* cls, const char* ns, t_ctor* orig, void* hook) {
@@ -212,4 +257,5 @@ void InstallInstanceHooks() {
     hookClass("ShadowLightProbeData", "", &orig_Bright_ctor, (void*)hook_Bright_ctor);
     hookClass("RewardedAdsForOnline", "", &orig_Reward_ctor, (void*)hook_Reward_ctor);
     LOG("Instance hooks installed");
+#endif
 }
