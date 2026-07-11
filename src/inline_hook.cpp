@@ -100,15 +100,17 @@ static int Relocate(uint32_t inst, uintptr_t src, uintptr_t dst,
     if (((inst & 0x9F000000) == 0x90000000) || ((inst & 0x9F000000) == 0x10000000)) {
         uint32_t immlo = (inst >> 29) & 0x3;
         uint32_t immhi = (inst >> 5) & 0x7FFFF;
-        int64_t imm = (int64_t)(((uint64_t)immhi << 14) | ((uint64_t)immlo << 12));
-        if (inst & 0x01000000) { // ADRP: page-aligned
-            imm &= ~0xFFFLL;
-            imm += (src & ~0xFFFULL);
-        } else {
-            imm += src; // ADR: absolute
+        uint64_t imm = ((uint64_t)immhi << 14) | ((uint64_t)immlo << 12);
+        if (imm & 0x100000) imm |= ~(uint64_t)((1ULL << 21) - 1); // sign-extend 21 bits
+        int64_t simm = (int64_t)imm;
+        uint64_t value;
+        if (inst & 0x01000000) { // ADRP: result is page-aligned
+            value = (src & ~0xFFFULL) + (simm & ~0xFFFLL);
+        } else {                 // ADR: result is PC + offset
+            value = src + simm;
         }
         uint32_t reg = inst & 0x1F;
-        EmitAbsLoad(out, reg, (uint64_t)imm);
+        EmitAbsLoad(out, reg, value);
         return 5; // LDR + 2 pad + 8-byte value = 5 slots
     }
 
