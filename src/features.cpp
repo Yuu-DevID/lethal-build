@@ -231,13 +231,6 @@ static void hook_Reward_ctor(void* self, bool created) {
 }
 
 void InstallInstanceHooks() {
-    // TEMPORARILY DISABLED: the .ctor inline-hook path crashes on this build
-    // (trampoline PC-relative relocation). Instance-dependent features
-    // (God Mode, Auto Reward, Stamina, Fly/Speed, Money, etc.) are inert until
-    // a stable hook mechanism lands — the game itself no longer crashes.
-    MLOG("Instance hooks disabled (.ctor hooks off to avoid crash)");
-    return;
-#if 0
     if (!il2cpp::Init()) { LOG("IL2CPP not ready for hooks"); return; }
 
     auto hookClass = [&](const char* cls, const char* ns, t_ctor* orig, void* hook) {
@@ -246,6 +239,7 @@ void InstallInstanceHooks() {
         void* ptr = il2cpp::GetMethodPointer(k, ".ctor", -1);
         if (!ptr) { LOG(".ctor ptr null: %s", cls); return false; }
         InlineHook((uintptr_t)ptr, (uintptr_t)hook, (void**)orig);
+        MLOG("Hooked .ctor: %s", cls);
         return true;
     };
 
@@ -256,6 +250,5 @@ void InstallInstanceHooks() {
     hookClass("TeleporterButton", "", &orig_Tele_ctor, (void*)hook_Tele_ctor);
     hookClass("ShadowLightProbeData", "", &orig_Bright_ctor, (void*)hook_Bright_ctor);
     hookClass("RewardedAdsForOnline", "", &orig_Reward_ctor, (void*)hook_Reward_ctor);
-    LOG("Instance hooks installed");
-#endif
+    MLOG("Instance hooks installed");
 }

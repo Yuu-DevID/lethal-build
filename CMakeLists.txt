@@ -43,6 +43,12 @@ set(AUR_SRC
     ${AUR_DIR}/Il2CppResolver.cpp
 )
 
+# ---- And64InlineHook (Rprop) — battle-tested ARM64 inline hook (used by libfbk.so) ----
+set(A64_DIR ${SRC_DIR}/vendor_And64InlineHook)
+set(A64_SRC
+    ${A64_DIR}/And64InlineHook.cpp
+)
+
 add_library(lethal SHARED
     ${SRC_DIR}/main.cpp
     ${SRC_DIR}/il2cpp.cpp
@@ -53,6 +59,7 @@ add_library(lethal SHARED
     ${IMGUI_SRC}
     ${KMX_SRC}
     ${AUR_SRC}
+    ${A64_SRC}
 )
 
 target_include_directories(lethal PRIVATE
@@ -62,6 +69,7 @@ target_include_directories(lethal PRIVATE
     ${KMX_DIR}
     ${AUR_DIR}
     ${AUR_DIR}/Utils
+    ${A64_DIR}
 )
 
 target_link_libraries(lethal
