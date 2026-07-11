@@ -9,7 +9,7 @@
 
 // ---- libil2cpp C-API function pointers ----
 typedef void* (*t_domain_get)();
-typedef Il2CppClass* (*t_class_from_name)(const char*, const char*, const char*);
+typedef Il2CppClass* (*t_class_from_name)(Il2CppDomain*, const char*, const char*);
 typedef Il2CppClass* (*t_object_get_class)(Il2CppObject*);
 typedef MethodInfo* (*t_class_get_method)(Il2CppClass*, const char*, int);
 typedef void* (*t_method_get_pointer)(MethodInfo*);
@@ -57,7 +57,12 @@ Il2CppDomain* il2cpp::Domain() { return f_domain_get ? (Il2CppDomain*)f_domain_g
 Il2CppClass* il2cpp::FindClass(const char* name, const char* ns) {
     if (!g_lib && !Init()) return nullptr;
     if (!f_class_from_name) return nullptr;
-    return f_class_from_name(nullptr, ns, name);
+    // il2cpp_class_from_name DEREFERENCES the domain pointer internally, so we
+    // must pass a real domain (il2cpp_domain_get()), not nullptr. Passing null
+    // crashes with a null+0x30 dereference.
+    Il2CppDomain* dom = Domain();
+    if (!dom) { LOG("FindClass: no il2cpp domain"); return nullptr; }
+    return f_class_from_name(dom, ns, name);
 }
 
 MethodInfo* il2cpp::FindMethod(Il2CppClass* klass, const char* name, int paramCount) {
